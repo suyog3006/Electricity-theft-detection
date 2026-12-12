@@ -1,0 +1,119 @@
+# Decision log
+
+Every important modelling decision, the evidence behind it and the alternatives that lost.
+Numbers come from the notebooks and `experiments/results/`; nothing here was written before
+the corresponding experiment ran. "CV" always means the same 5 stratified folds of the 36,016
+training customers; the 6,356-customer test set stays locked until stage 7.
+
+---
+
+## D0 · Dataset source and acquisition
+
+**Question.** Where does the SGCC data come from, and how is it obtained reproducibly?
+
+**Evidence.** The paper's authors (Zheng et al., *IEEE TII* 14(4), 2018) published the data at
+`github.com/henryRDlab/ElectricityTheftDetection` as a three-part split ZIP (`data.z01`, `data.z02`,
+`data.zip`, 52.5 MB). Kaggle copies exist, but they are third-party re-uploads.
+
+**Decision.** Use the original release, pinned to commit `8db682e`, with SHA-256 checksums recorded in
+`scripts/download_data.py`. Windows cannot unzip split archives natively, so the script reassembles the
+parts and inflates the single member (`data.csv`, 175,194,613 bytes) with the standard library and checks
+its CRC-32. Raw data stays out of Git.
+
+---
+
+## D1 · Structural repairs: column order and calendar
+
+**Question.** Is the raw daily matrix usable as a time series as-is?
+
+**Evidence (notebook 01, §1).** Date columns are in string order (`2014/1/1, 2014/1/10, …`).
+Only 1,034 date columns exist for the 1,035-day period: **2016-09-18 is absent**. Rows are sorted by
+label (the first 3,615 rows are all thieves).
+
+**Decision.** Re-order columns chronologically and insert 2016-09-18 as an all-missing day (1,035-day
+regular grid). Build splits from alphabetically sorted IDs so the label-sorted row order cannot leak.
+`CONS_NO` is an identifier only and is never a feature.
+
+---
+
+## D2 · Duplicates, degenerate customers, removal policy
+
+**Question.** Should any customers be removed (duplicates, empty histories, unusual readings)?
+
+**Evidence (notebook 01, §2).** 1,014 rows share an identical history with another row, but 1,010 of
+them are "trivial" customers whose readings are all zero or missing; the remaining two pairs are
+near-zero normal customers with agreeing labels. 2,114 customers are trivial (theft share 1.7% vs 8.5%
+overall); 5 are entirely missing (3 theft).
+
+**Approaches considered.** (a) Drop trivial/all-missing customers; (b) keep everyone.
+
+**Decision.** Keep everyone. There are no true duplicated customers, so there is no cross-split
+leakage, and trivial customers carry information (they are rarely thieves). Dropping them would also
+make the evaluation easier than real deployment, where such accounts exist.
+
+---
+
+## D3 · Locked test split and validation folds
+
+**Decision.** Stratified 15% test split (6,356 customers, 542 theft) and 5 stratified folds on the
+36,016 training customers (≈7,203 per fold, ≈615 theft each), seed 42, from IDs sorted alphabetically.
+The test set is reachable only through `load_test(..., i_am_doing_final_evaluation=True)`.
+Test-ID SHA-256 prefix: `74a1101a2ded8ab1`.
+
+**Why 5 folds.** Each validation fold then has roughly the same size and number of positives as the
+test set (≈615 vs 542 thieves), so per-fold precision@K is directly comparable to the final test
+numbers, and 5 trainings per configuration keeps deep-learning comparisons affordable on one GPU.
+
+---
+
+## D4 · Missing values: meaning and representation
+
+**Question.** What does missingness mean here, does it carry signal, and how should it be filled?
+
+**Evidence (notebook 01, §3-4, §7; training customers only).**
+- 25.7% of readings are missing. 72% of missing readings are *leading* (the series starts late),
+  27.5% are interior gaps and 0.4% are trailing.
+- **Regime change:** on 1 Jan 2016 the share of customers missing a day drops from roughly 40% to about 2%.
+  Before then, theft-labelled customers are missing more often (about 54% vs 42% by Dec 2015).
+- Theft-labelled customers: median 21% vs 9% of days missing; mean longest interior gap 102 vs 58 days.
+- As a raw score, the longest interior gap reaches AP 0.122 vs prevalence 0.085.
+- Imputation benchmark (real interior gap masks transplanted onto 11,249 near-complete customers,
+  1.52 M hidden readings), log1p-MAE: local median (31 d) 0.315, linear 0.322, customer median 0.367,
+  forward fill 0.386, Zheng et al. rule 1.591, zero fill 1.604. Linear is best for 1-7 day gaps;
+  the local median is slightly better on gaps over 30 days.
+
+**Approaches considered.** Zero fill, Zheng et al.'s neighbour rule, forward fill, linear interpolation,
+customer median, local rolling median, model-native NaN handling, explicit masks.
+
+**Decision.**
+- Missing readings are never read as zero consumption.
+- Feature-based models compute statistics on observed readings and keep NaN (LightGBM/XGBoost handle
+  it natively; other models get median imputation inside the CV pipeline).
+- Sequence models: linear interpolation of interior gaps plus a **binary mask channel**, so
+  "imputed" is always distinguishable from "measured". The local median stays as the alternative to
+  compare in the deep-learning representation experiments.
+- Missingness features are a candidate group (H1). Because missingness partly reflects the
+  2014-2015 data-collection process, its contribution is quantified separately in the ablation.
+
+---
+
+## D5 · Extreme readings
+
+**Evidence (notebook 01, §6).** Median reading 4.6 kWh/day; 99.99th percentile about 2,026. Isolated single-day
+spikes of 640,000-800,003 kWh occur for customers whose median is 0-4 kWh (meter or recording errors),
+while some customers are genuinely large (median 14,880 kWh/day). 38 training customers have a
+reading above 10,000 kWh/day.
+
+**Decision.** Keep all readings at this stage. All models work on log1p scale. Whether per-customer
+spike capping helps is a cross-validated experiment (stage 4/5), not an assumption.
+
+---
+
+## D6 · Zero readings (hypothesis only, tested in stage 4)
+
+**Evidence (notebook 01, §5).** Theft-labelled customers have *fewer* zero readings on average; all-zero
+customers are mostly normal. The theft rate is non-monotonic in zero share: 7.5% with 0-5% zeros,
+11-12% with 5-50% zeros, 1.7% for customers who are (almost) always zero.
+
+**Hypothesis H2.** Intermittent zero spells inside active consumption are informative, while overall
+zero share is not. Zero readings are kept as real observations.
