@@ -64,8 +64,8 @@ def cap_spikes(X: np.ndarray, method: str | None) -> np.ndarray:
         return X
     if method == "zheng2sigma":                       # Zheng et al. (2018): cap at mean + 2*std
         cap = _nanmean(X)[:, None] + 2 * _nanstd(X)[:, None]
-    elif method == "robust":                          # only extreme isolated spikes: 3x the customer's 99th pct
-        cap = 3 * np.maximum(_nanquantile(X, 0.99)[:, None], 1.0)
+    elif method == "robust":                          # only extreme spikes: 10x the customer's 95th percentile
+        cap = 10 * np.maximum(_nanquantile(X, 0.95)[:, None], 1.0)   # (q95 stays put with up to 5% spiky days)
     else:
         raise ValueError(method)
     return np.where(np.isnan(X), X, np.minimum(X, cap))

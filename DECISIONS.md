@@ -195,3 +195,59 @@ experiment in stages 3-5 rather than an assumption.
 
 B3's regularisation was chosen from C ∈ {0.001, 0.01, 0.1} (AP 0.286 / 0.293 / 0.267).
 **B3 is the bar** that engineered-feature models and neural networks must beat.
+
+---
+
+## D11 · Engineered feature set (notebook 04)
+
+**Question.** Which EDA-motivated feature groups improve cross-validated performance, and which are
+redundant?
+
+**Experiments.** LightGBM with fixed untuned defaults as the probe; incremental addition in EDA order,
+each group alone, leave-one-group-out, redundancy pruning, spike capping, and a 2016-only variant
+(`experiments/feature_ablation.py`).
+
+**Results (CV AP, mean of 5 folds; paired Δ with folds improved).**
+
+| Step | AP | Δ |
+|---|---|---|
+| level (10) | 0.305 | - |
+| + change (11) | 0.366 | +0.061 (5/5) |
+| + dependence (6) | 0.402 | +0.036 (5/5) |
+| + missing (9) | 0.527 | +0.125 (5/5) |
+| + variability (8) | 0.532 | +0.005 (4/5) |
+| + seasonal (4) | 0.528 | −0.004 (1/5) |
+| + zeros (7) | 0.536 | +0.008 (4/5) |
+| + monthly means (34) | **0.541 ± 0.019** | +0.005 (4/5) |
+
+- Leave-one-group-out: every removal lowers mean AP. Missing −0.078 is the only large loss; the others
+  cost 0.0025-0.007 (information overlaps, e.g. monthly means contain level and change).
+- Groups alone: monthly 0.405, missing 0.404, level 0.305, change 0.302, variability 0.287.
+- Pruning 10 features with |ρ| > 0.95: −0.016 (0/5) → redundant-looking features are kept.
+- Linear model on engineered features: 0.342-0.345 (vs 0.293 on the raw sequence) → non-linearity matters.
+- 2016-only features: 0.349 (−0.19) → the model needs a multi-year history.
+
+**Decision.** Keep all 89 features (pre-defined rule: remove a group only if dropping it does not lower
+mean AP and improves at least 3/5 folds; none qualified). Hypotheses: H1 and H4 supported; H2 only a
+small late gain via interactions; H3 holds for single statistics only.
+
+**tsfresh.** See D13.
+
+## D5 (resolved) · Spike capping → none
+
+Zheng et al.'s mean+2σ cap rewrites 3.9% of readings across 94% of customers and costs −0.0085 AP (0/5
+folds). A robust cap (10× the customer's 95th percentile; 0.012% of readings) is neutral (−0.002, 2/5).
+No capping is applied. Spikes are harmless on log scale and for tree splits.
+
+## D12 · Reliance on missingness
+
+**Evidence.** Missingness alone: AP 0.404; removing it from the full set: −0.078. Single-feature
+LightGBM: longest interior gap 0.257, interior share 0.187, pre-2016 missing share 0.183. The theft
+rate rises from 6.6% (≤10% of 2014-15 days missing) to 14.4% (50-90% missing).
+
+**Interpretation.** Either tampered meters stop reporting (behavioural, transferable) or records were
+removed around inspections (artefact, not transferable). The data cannot distinguish them.
+
+**Decision.** Keep missingness features (they are available at prediction time). Carry a
+**behaviour-only variant** (no missing group; CV AP 0.463) to the final evaluation as a sensitivity
+analysis, and document the dependence as a key limitation.
