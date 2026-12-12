@@ -21,10 +21,11 @@ import streamlit as st
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from src import features as Fe  # noqa: E402
-from src.pipeline import FINAL_DIR, LGBMComponent, NNComponent, TheftRiskPipeline, align_to_calendar  # noqa: E402
+from src.pipeline import FINAL_DIR, LGBMComponent, NNComponent, TheftRiskPipeline, read_customer_table  # noqa: E402
 
 MODEL_DIR = Path(os.environ.get("ETD_MODEL_DIR", FINAL_DIR))          # override only for development
 DEMO = Path(os.environ.get("ETD_DEMO", ROOT / "app" / "demo" / "customers.parquet"))
+CARD = ROOT / "app" / "model_card.json"            # locked test-set summary (scripts/make_model_card.py)
 BLUE, ORANGE, GREY, RED = "#257de0", "#f47230", "#9c9c9c", "#dc3c3d"
 
 FEATURE_TEXT = {  # plain-language names for the most common drivers
@@ -45,6 +46,13 @@ FEATURE_TEXT = {  # plain-language names for the most common drivers
     "dep_acf364": "year-to-year repetition", "var_cv": "relative variability", "var_std_log": "variability",
     "var_mean_abs_diff_log": "typical day-to-day change", "var_max_jump_log": "largest day-to-day jump",
     "sea_month_amp": "seasonal swing", "sea_summer_winter": "summer vs winter use",
+    "lvl_q10": "low-use days (10th percentile)", "lvl_q25": "lower-quartile daily use", "lvl_q75": "upper-quartile daily use",
+    "lvl_q90": "high-use days (90th percentile)", "var_std": "spread of daily use", "var_iqr_rel": "relative spread of daily use",
+    "var_skew_log": "skew of daily use", "var_kurt_log": "frequency of extreme days", "zero_share_active": "zero readings while active",
+    "zero_n_spells7_active": "number of week-long zero spells", "zero_all": "all readings zero",
+    "zero_before_first_use": "zeros before first use", "zero_after_last_use": "zeros after last use",
+    "miss_trail_share": "missing readings at the end", "sea_dow_amp": "weekday pattern strength",
+    "sea_weekend_ratio": "weekend vs weekday use", "dep_week_peak": "weekly rhythm",
 }
 
 
@@ -66,6 +74,8 @@ def fmt_value(col: str, v: float) -> str:
     if col in ("chg_break_shift", "chg_slope") or col.startswith(("chg_yoy", "chg_2016", "chg_last3")) \
             or col in ("chg_max_mom_drop", "chg_max_mom_rise", "chg_min_month_rel", "sea_summer_winter"):
         return f"{np.expm1(v) * 100:+.0f}%"
+    if col in ("lvl_q10", "lvl_q25", "lvl_q75", "lvl_q90", "var_std"):
+        return f"{v:.1f} kWh/day"
     if "share" in col or col in ("miss_first_obs", "chg_break_pos"):
         return f"{v * 100:.0f}%" if "share" in col else f"{v * 100:.0f}% into the history"
     if col in ("miss_longest_gap", "zero_longest_run_active") or col.startswith("miss_n_") or col.startswith("chg_n_"):
@@ -155,7 +165,7 @@ def main():
                 idx = [i for i in order if demo.label.iloc[i] == 1]
             elif view.startswith("Normal"):
                 idx = [i for i in order if demo.label.iloc[i] == 0]
-            opts = {f"{demo.customer.iloc[i]}  ·  risk {scores[i]:.2f}": i for i in idx}
+            opts = {f"{demo.customer.iloc[i][:12]}…  ·  score {scores[i]:.2f}": i for i in idx}
             pick = opts[st.selectbox("Customer", list(opts))]
             x, label = vals[pick], int(demo.label.iloc[pick])
             st.caption(f"{len(demo)} randomly sampled held-out customers (theft cases over-represented for the "
@@ -163,29 +173,34 @@ def main():
         else:
             st.markdown("One row per customer, one column per day (`YYYY-MM-DD` or `YYYY/M/D`), kWh values; "
                         "missing days may be blank. Days outside the 2014-01-01 to 2016-10-31 calendar are ignored.")
+            if DEMO.exists():
+                ex = pd.read_parquet(DEMO).head(3)
+                ex = ex[["customer"] + [c for c in ex.columns if c.startswith("d_")]]
+                ex.columns = ["customer"] + [f"{c[2:6]}-{c[6:8]}-{c[8:10]}" for c in ex.columns[1:]]
+                st.download_button("Example file (3 customers)", ex.to_csv(index=False), "example_customers.csv",
+                                   mime="text/csv")
             up = st.file_uploader("CSV file", type="csv")
             if up is None:
                 st.stop()
             try:
-                raw = pd.read_csv(up)
-                ident = raw.columns[0] if not pd.to_datetime(pd.Index([str(raw.columns[0])]), errors="coerce").notna()[0] else None
-                Xu = align_to_calendar(raw.drop(columns=[ident]) if ident else raw, pipe.dates)
+                names, Xu = read_customer_table(pd.read_csv(up), pipe.dates)
             except Exception as e:                                    # user-facing validation message
                 st.error(f"Could not read the file: {e}")
                 st.stop()
             if np.isnan(Xu).all(axis=1).any():
                 st.warning("Some rows have no readings inside the calendar; their scores rest on missingness alone.")
-            names = raw[ident].astype(str).tolist() if ident else [f"row {i + 1}" for i in range(len(Xu))]
             pick = st.selectbox("Customer", range(len(Xu)), format_func=lambda i: names[i])
             x = Xu[pick]
 
     dates = pipe.dates
     p = float(pipe.predict_proba(x[None, :])[0])
-    flagged = p >= pipe.threshold
+    hi = meta.get("high_threshold", 1.01)
+    risk = "High priority" if p >= hi else ("Inspect" if p >= pipe.threshold else "Low")
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Theft-risk score", f"{p:.2f}")
-    c2.metric("Decision", "Inspect" if flagged else "No action",
-              help=f"Inspect when the score is at least {pipe.threshold:.3f} (see 'What does this score mean?').")
+    c1.metric("Theft-risk score", f"{p:.2f}", help="0-1 ranking score; not a calibrated probability")
+    c2.metric("Risk class", risk,
+              help=f"High priority: score ≥ {hi:.3f} (top 2% of customers). Inspect: score ≥ {pipe.threshold:.3f} "
+                   f"(about {meta.get('budget_share', 0) * 100:.1f}% of customers). Low: below.")
     c3.metric("Days with a reading", f"{int((~np.isnan(x)).sum())} / {len(x)}")
     if label is not None:
         c4.metric("Historical label", "Theft" if label == 1 else "Normal")
@@ -213,31 +228,44 @@ def main():
                    "the customer behaved this way, and they are not proof of theft.")
     if nn:
         from src.deep_learning.evaluation import occlusion
-        A, Fm = nn[0].tensors(x[None, :], dates)
-        centres, delta = occlusion(nn[0].model, A, Fm, window=30 if A.shape[-1] > 300 else 4,
-                                   stride=15 if A.shape[-1] > 300 else 2)
-        step = 1 if A.shape[-1] == len(dates) else 7
-        cd = [dates[min(int(c) * step, len(dates) - 1)] for c in centres]
-        fig = go.Figure(go.Bar(x=cd, y=delta[0], marker_color=[ORANGE if v > 0 else BLUE for v in delta[0]],
+        deltas = []
+        for c in nn:
+            A, Fm = c.tensors(x[None, :], dates)
+            centres, d = occlusion(c.model, A, Fm, window=30, stride=30)
+            deltas.append(d[0])
+        delta = np.mean(deltas, axis=0)
+        cd = [dates[min(int(c), len(dates) - 1)] for c in centres]
+        fig = go.Figure(go.Bar(x=cd, y=delta, marker_color=[ORANGE if v > 0 else BLUE for v in delta],
                                hovertemplate="%{x|%b %Y}: %{y:+.3f}<extra></extra>"))
         fig.update_layout(height=240, margin=dict(l=10, r=10, t=10, b=10), plot_bgcolor="white",
-                          yaxis_title="score change if hidden")
+                          yaxis_title="score drop if ordinary")
+        fig.update_xaxes(gridcolor="#e6e6e6"); fig.update_yaxes(gridcolor="#e6e6e6", zerolinecolor="#9c9c9c")
         st.plotly_chart(fig, use_container_width=True)
-        st.caption("Occlusion for the neural-network component: how much the score falls when a month of "
-                   "readings is hidden. Orange periods pushed the score up.")
+        st.caption("Occlusion for the neural-network components (mean of the three CNNs): how much the score drops "
+                   "when a 30-day period is replaced by ordinary, fully recorded consumption. Orange periods pushed "
+                   "the score up, blue ones down.")
 
     with st.expander("What does this score mean?"):
-        cv = meta.get("cv", {})
+        card = json.loads(CARD.read_text()) if CARD.exists() else {}
+        t = card.get("test", {})
+        test_line = (f"On {t['n']:,} held-out customers ({t['n_theft']} thieves) the model reached average precision "
+                     f"{t['AP']:.2f}; the inspect rule flagged {t['flagged']} customers with precision "
+                     f"{t['precision']:.2f} and recall {t['recall']:.2f}, and the high-priority tier had precision "
+                     f"{t['high_precision']:.2f}. The top 500 customers contained {t['thieves_in_top500']} thieves "
+                     f"(random inspection: about {t['random_in_500']:.0f})." if t else "See README for test-set results.")
         st.markdown(f"""
 * The score ranks customers by how closely their consumption history resembles customers whose inspections
-  found theft. It is **not a calibrated probability of theft** and not evidence on its own.
-* Model: **{meta.get('model_name', 'see README')}**. Customers scoring at least **{pipe.threshold:.3f}** are
-  recommended for inspection; this threshold corresponds to an inspection budget of about
-  **{meta.get('budget_share', float('nan')) * 100:.1f}% of customers**.
-* On the held-out test set, {meta.get('test_summary', 'see README for test-set results')}.
+  found theft. It is **not a calibrated probability** (mid-range scores understate the observed theft rate)
+  and it is not evidence on its own.
+* Model: **{meta.get('model_name', 'see README')}**, trained on {meta.get('training_customers', 0):,} customers.
+* **Inspect** when the score is at least **{pipe.threshold:.3f}** (about {meta.get('budget_share', 0) * 100:.1f}% of
+  customers); **High priority** from **{meta.get('high_threshold', 1):.3f}** (top 2%). Both thresholds were set on
+  training data before the test set was used.
+* {test_line}
 * Labels come from past inspections: some thieves were probably never caught, so "normal" is not certain.
-* Missing-reading patterns contribute strongly to the score. They may reflect tampering, or the way the
-  utility recorded data, so the score should support, not replace, an inspector's judgement.
+* Gaps in the meter record contribute strongly to the score. They may reflect tampering, meter replacement after
+  an inspection, or the way the utility recorded data, so the score should support, not replace, an
+  inspector's judgement.
 """)
 
 

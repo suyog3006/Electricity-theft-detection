@@ -1,0 +1,18 @@
+{
+ "model": "final blend (models/final)",
+ "frozen_commit": "5be5350",
+ "test": {
+  "evaluated_at": "2026-12-12 21:33",
+  "n": 6356,
+  "n_theft": 542,
+  "AP": 0.679279556617352,
+  "AUC": 0.9202224684785548,
+  "flagged": 413,
+  "precision": 0.7215496368038741,
+  "recall": 0.5498154981549815,
+  "high_flagged": 123,
+  "high_precision": 0.943089430894309,
+  "thieves_in_top500": 321,
+  "random_in_500": 42.63687853996224
+ }
+}

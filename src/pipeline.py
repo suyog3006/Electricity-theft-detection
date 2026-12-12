@@ -44,6 +44,21 @@ def align_to_calendar(values: pd.DataFrame, dates: pd.DatetimeIndex) -> np.ndarr
     return X
 
 
+def read_customer_table(raw: pd.DataFrame, dates: pd.DatetimeIndex) -> tuple[list[str], np.ndarray]:
+    """Wide customer table (one row per customer, one column per day) -> (names, readings on ``dates``).
+
+    The first column names the customers unless it is itself a date. Other non-date columns (for
+    example an SGCC-style ``FLAG`` label) are ignored: nothing but daily readings reaches the model.
+    """
+    if raw.shape[0] == 0 or raw.shape[1] == 0:
+        raise ValueError("the file has no rows or no columns")
+    first = str(raw.columns[0])
+    first_is_date = pd.notna(pd.to_datetime(pd.Index([first]), errors="coerce")[0])
+    if first_is_date:
+        return [f"row {i + 1}" for i in range(len(raw))], align_to_calendar(raw, dates)
+    return raw.iloc[:, 0].astype(str).tolist(), align_to_calendar(raw.iloc[:, 1:], dates)
+
+
 # ----------------------------------------------------------------------------- components
 class LGBMComponent:
     kind = "lightgbm"

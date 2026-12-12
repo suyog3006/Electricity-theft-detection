@@ -628,3 +628,25 @@ with non-monotonic missingness effects; CNN attributions concentrate on 2016 con
 **Disclosure.** Nothing that affects predictions was changed after the test run. Afterwards only the
 occlusion reference used for explanations ("missing" → "ordinary observed consumption") and figure
 layouts were revised.
+
+## D24 · Deployment
+
+**Question.** How should the selected model be served, and what may the demo show?
+
+**Decisions.**
+- **App = the saved pipeline.** `app/streamlit_app.py` loads `models/final/` through `src/pipeline.py`;
+  it has no preprocessing or prediction code of its own. Uploaded CSVs pass through
+  `read_customer_table`, which keeps only date columns, so an SGCC-style `FLAG` column can never reach
+  the model. A test runs the whole app (`streamlit.testing`) and checks that the displayed score equals
+  the pipeline's score.
+- **Risk classes from D22:** *High priority* (≥ 0.697, top 2%), *Inspect* (≥ 0.209, about 7.7%), *Low*.
+  The value is called a risk score, not a probability, because the test set showed it is not calibrated
+  (D23).
+- **Explanations:** TreeSHAP for the LightGBM component; for the CNN component, occlusion averaged over
+  the three seeds (30-day windows replaced by ordinary observed consumption).
+- **Demo data:** 300 held-out test customers (theft over-represented at 30% so both classes can be
+  explored), drawn only after the single test run (`scripts/make_demo.py`); the app states that scores
+  are retrospective, not real-time monitoring. It is the only customer data in the repository (1.5 MB,
+  a subset of the public SGCC release).
+- **Platform: Streamlit Community Cloud** (`app/requirements.txt`, CPU-only PyTorch). The pipeline is
+  7 MB and needs no GPU. Hugging Face Spaces (Streamlit SDK) is the fallback if memory limits are hit.

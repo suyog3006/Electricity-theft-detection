@@ -97,3 +97,24 @@ def test_nn_component_roundtrip(tmp_path):
     p2 = PL.TheftRiskPipeline.load(tmp_path).predict_proba(X[:8])
     np.testing.assert_allclose(p1, p2, rtol=1e-4, atol=1e-6)
     assert ((p1 >= 0) & (p1 <= 1)).all()
+
+
+def test_read_customer_table_sgcc_layout():
+    """SGCC-style upload: CONS_NO, FLAG, unordered non-padded date columns; FLAG must not be read."""
+    rng = np.random.default_rng(1)
+    vals = rng.gamma(2, 3, size=(3, len(DATES)))
+    vals[0, 5:9] = np.nan
+    cols = [f"{d.year}/{d.month}/{d.day}" for d in DATES]
+    df = pd.DataFrame(vals, columns=cols)
+    order = rng.permutation(len(cols))
+    df = df.iloc[:, order]
+    df.insert(0, "FLAG", [1, 0, 1])
+    df.insert(0, "CONS_NO", ["A1", "B2", "C3"])
+    names, X = PL.read_customer_table(df, DATES)
+    assert names == ["A1", "B2", "C3"]
+    np.testing.assert_allclose(X, vals)                   # FLAG ignored, columns re-ordered, gaps kept
+    no_id = pd.DataFrame(vals[:1], columns=[str(d.date()) for d in DATES])
+    names2, X2 = PL.read_customer_table(no_id, DATES)
+    assert names2 == ["row 1"] and np.allclose(X2, vals[:1], equal_nan=True)
+    with pytest.raises(ValueError):
+        PL.read_customer_table(pd.DataFrame({"id": ["x"], "foo": [1.0]}), DATES)
