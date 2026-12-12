@@ -6,7 +6,8 @@ A representation turns raw daily kWh (NaN = missing) into a float32 array (n, ch
     channel 1  mask:  1 where the reading was missing (imputed), else 0   [if use_mask]
 
 Leading/trailing gaps (before the first / after the last reading) are not interpolated: they are
-set to the training mean (0 after global scaling) and flagged by the mask. Missing readings are
+set to the training mean (0 after global scaling) and flagged by the mask. With ``impute='mean'``
+every missing step is treated that way (constant neutral fill + mask, no fabricated values). Missing readings are
 never treated as zero consumption unless ``impute='zero'`` is explicitly requested as a contrast.
 
 Only the global scaler has learned parameters; ``SequenceTransformer.fit`` must be called on
@@ -24,7 +25,7 @@ from .. import preprocessing as P
 
 @dataclass
 class RepConfig:
-    impute: str = "linear"          # linear | local_median31 | zero
+    impute: str = "linear"          # linear | local_median31 | mean (constant fill) | zero
     scale: str = "global"           # global | customer
     use_mask: bool = True
     cap: str | None = None          # None | robust | zheng2sigma   (applied before log1p)
@@ -58,14 +59,13 @@ class SequenceTransformer:
         miss = np.isnan(Z)
         lead, trail = P.edge_missing_mask(Z)
         edge = lead | trail
-        if self.cfg.impute == "zero":
+        if self.cfg.impute in ("zero", "mean"):
             V = np.where(miss, 0.0, Z)
         else:
             V = P.IMPUTERS[self.cfg.impute](Z)
         if self.cfg.scale == "global":
             V = (V - self.mean_) / self.std_
-            if self.cfg.impute != "zero":
-                V[edge] = 0.0
+            _fill_neutral(V, miss, edge, self.cfg.impute)
         else:
             Vobs = np.where(miss, np.nan, V)
             with np.errstate(all="ignore"):
@@ -73,8 +73,7 @@ class SequenceTransformer:
                 sd = np.nanstd(Vobs, 1, keepdims=True)
             mu = np.nan_to_num(mu); sd = np.where(np.nan_to_num(sd) > 0, sd, 1.0)
             V = (V - mu) / sd
-            if self.cfg.impute != "zero":
-                V[edge] = 0.0
+            _fill_neutral(V, miss, edge, self.cfg.impute)
         chans = [V]
         if self.cfg.use_mask:
             chans.append(miss.astype(np.float64))
@@ -95,6 +94,15 @@ class SequenceTransformer:
         t = cls(RepConfig(**p["cfg"]))
         t.mean_, t.std_ = p["mean_"], p["std_"]
         return t
+
+
+def _fill_neutral(V: np.ndarray, miss: np.ndarray, edge: np.ndarray, impute: str) -> None:
+    """After scaling: 'mean' sets every missing step to 0 (the training mean), other imputers only the
+    leading/trailing edges; 'zero' keeps log1p(0) as an explicit (contrast) fill value."""
+    if impute == "mean":
+        V[miss] = 0.0
+    elif impute != "zero":
+        V[edge] = 0.0
 
 
 def aggregate(A: np.ndarray, factor: int) -> np.ndarray:

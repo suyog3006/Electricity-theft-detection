@@ -65,7 +65,7 @@ def test_spike_capping_only_touches_spikes():
     assert out[0, 10] < 1e3 and np.isnan(out[0, 20]) and out[0, 0] == 2.0
 
 
-@pytest.mark.parametrize("impute", ["linear", "local_median31", "zero"])
+@pytest.mark.parametrize("impute", ["linear", "local_median31", "mean", "zero"])
 @pytest.mark.parametrize("scale", ["global", "customer"])
 def test_sequence_transformer_channels_and_no_nan(impute, scale):
     X = _series(np.random.default_rng(3))
@@ -77,6 +77,8 @@ def test_sequence_transformer_channels_and_no_nan(impute, scale):
     np.testing.assert_array_equal(A[:, 1], np.isnan(X).astype(np.float32))       # mask channel
     if impute != "zero":
         assert np.all(A[0, 0, :400] == 0.0)                                       # leading gap -> neutral 0
+    if impute == "mean":
+        assert np.all(A[:, 0][np.isnan(X)] == 0.0)                                # every gap -> neutral 0
 
 
 def test_scaler_uses_training_rows_only():
@@ -97,7 +99,8 @@ def test_weekly_aggregation_shape():
 def test_cv_cache_path_matches_transformer():
     """The cached CV path must produce exactly what the deployable transformer produces."""
     X = _series(np.random.default_rng(6))
-    for rep in [DS.RepConfig(), DS.RepConfig(scale="customer", impute="local_median31"), DS.RepConfig(resolution=7)]:
+    for rep in [DS.RepConfig(), DS.RepConfig(scale="customer", impute="local_median31"), DS.RepConfig(resolution=7),
+                DS.RepConfig(impute="mean"), DS.RepConfig(impute="zero", scale="customer")]:
         t = DS.SequenceTransformer(rep).fit(X[:4])
         cache = TR.prepare_sequences(X, rep)
         mean, std = TR.fit_scaler_stats(cache, np.arange(4))

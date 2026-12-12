@@ -24,7 +24,7 @@ from torch import nn
 
 from .. import data as D
 from ..evaluate import log_result, metric_dict
-from .datasets import FeatureTransformer, RepConfig, SequenceTransformer, aggregate
+from .datasets import FeatureTransformer, RepConfig, SequenceTransformer, _fill_neutral, aggregate
 from .models import build_model, n_params
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -173,7 +173,7 @@ def prepare_sequences(X: np.ndarray, rep: RepConfig) -> SeqCache:
     Z = t._log(X)
     miss = np.isnan(Z)
     lead, trail = P.edge_missing_mask(Z)
-    V = np.where(miss, 0.0, Z) if rep.impute == "zero" else P.IMPUTERS[rep.impute](Z)
+    V = np.where(miss, 0.0, Z) if rep.impute in ("zero", "mean") else P.IMPUTERS[rep.impute](Z)
     return SeqCache(V.astype(np.float32), miss, lead | trail, rep)
 
 
@@ -190,8 +190,7 @@ def finish_sequences(cache: SeqCache, rows: np.ndarray, mean: float, std: float,
             mu = np.nan_to_num(np.nanmean(Vobs, 1, keepdims=True))
             sd = np.nanstd(Vobs, 1, keepdims=True)
         V = (V - mu) / np.where(np.nan_to_num(sd) > 0, sd, 1.0)
-    if rep.impute != "zero":
-        V[edge] = 0.0
+    _fill_neutral(V, miss, edge, rep.impute)
     chans = [V] + ([miss.astype(np.float64)] if rep.use_mask else [])
     A = np.stack(chans, axis=1).astype(np.float32)
     if rep.shuffle_time:

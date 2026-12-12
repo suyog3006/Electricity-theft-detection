@@ -87,6 +87,8 @@ def phase_A(r: Runner):
     r.run("DL_A7_cnn_time_shuffled", "cnn", cnn(), RepConfig(shuffle_time=True), features="days permuted (control)")
     r.run("DL_A8_cnn_global_head", "cnn", cnn({"head": "global"}), RepConfig(), features="position-free head")
     r.run("DL_A9_cnn_weekly", "cnn", cnn({"pool": 2}), RepConfig(resolution=7), features="weekly means")
+    # added after A5 (zero fill) beat interpolation: a neutral constant fill + mask, no fabricated values
+    r.run("DL_A10_cnn_meanfill", "cnn", cnn(), RepConfig(impute="mean"), features="constant (mean) fill + mask")
 
 
 def phase_B(r: Runner):
