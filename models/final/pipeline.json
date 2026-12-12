@@ -1,0 +1,243 @@
+{
+ "components": [
+  {
+   "kind": "lightgbm",
+   "file": "component_0.txt",
+   "columns": [
+    "lvl_mean",
+    "lvl_median",
+    "lvl_q10",
+    "lvl_q25",
+    "lvl_q75",
+    "lvl_q90",
+    "lvl_max",
+    "lvl_mean_2016",
+    "lvl_mean_pre2016",
+    "lvl_mean_last90",
+    "var_std",
+    "var_cv",
+    "var_iqr_rel",
+    "var_std_log",
+    "var_skew_log",
+    "var_kurt_log",
+    "var_mean_abs_diff_log",
+    "var_max_jump_log",
+    "zero_share_obs",
+    "zero_share_active",
+    "zero_longest_run_active",
+    "zero_n_spells7_active",
+    "zero_all",
+    "zero_before_first_use",
+    "zero_after_last_use",
+    "miss_share",
+    "miss_lead_share",
+    "miss_trail_share",
+    "miss_interior_share",
+    "miss_longest_gap",
+    "miss_n_gaps",
+    "miss_share_pre2016",
+    "miss_share_2016",
+    "miss_first_obs",
+    "chg_break_shift",
+    "chg_break_pos",
+    "chg_slope",
+    "chg_yoy_16_15",
+    "chg_yoy_15_14",
+    "chg_2016_vs_pre",
+    "chg_last3_vs_first3",
+    "chg_max_mom_drop",
+    "chg_max_mom_rise",
+    "chg_n_drops50",
+    "chg_min_month_rel",
+    "sea_dow_amp",
+    "sea_weekend_ratio",
+    "sea_month_amp",
+    "sea_summer_winter",
+    "dep_acf1",
+    "dep_acf7",
+    "dep_acf30",
+    "dep_acf91",
+    "dep_acf364",
+    "dep_week_peak",
+    "mon_2014_01",
+    "mon_2014_02",
+    "mon_2014_03",
+    "mon_2014_04",
+    "mon_2014_05",
+    "mon_2014_06",
+    "mon_2014_07",
+    "mon_2014_08",
+    "mon_2014_09",
+    "mon_2014_10",
+    "mon_2014_11",
+    "mon_2014_12",
+    "mon_2015_01",
+    "mon_2015_02",
+    "mon_2015_03",
+    "mon_2015_04",
+    "mon_2015_05",
+    "mon_2015_06",
+    "mon_2015_07",
+    "mon_2015_08",
+    "mon_2015_09",
+    "mon_2015_10",
+    "mon_2015_11",
+    "mon_2015_12",
+    "mon_2016_01",
+    "mon_2016_02",
+    "mon_2016_03",
+    "mon_2016_04",
+    "mon_2016_05",
+    "mon_2016_06",
+    "mon_2016_07",
+    "mon_2016_08",
+    "mon_2016_09",
+    "mon_2016_10"
+   ]
+  },
+  {
+   "kind": "nn",
+   "file": "component_1.pt",
+   "arch": "cnn",
+   "model_cfg": {
+    "enc": {
+     "in_ch": 2,
+     "channels": [
+      48,
+      96,
+      192
+     ],
+     "kernel": 3,
+     "pool": 4,
+     "pool_type": "max",
+     "dropout": 0.2,
+     "head": "segments",
+     "n_segments": 16
+    },
+    "head_dropout": 0.5
+   },
+   "seq_params": {
+    "cfg": {
+     "impute": "linear",
+     "scale": "global",
+     "use_mask": true,
+     "cap": null,
+     "resolution": 1,
+     "shuffle_time": false
+    },
+    "mean_": 1.5833114977114058,
+    "std_": 1.1244270403592538
+   },
+   "feat_columns": null,
+   "feat_params": null
+  },
+  {
+   "kind": "nn",
+   "file": "component_2.pt",
+   "arch": "cnn",
+   "model_cfg": {
+    "enc": {
+     "in_ch": 2,
+     "channels": [
+      48,
+      96,
+      192
+     ],
+     "kernel": 3,
+     "pool": 4,
+     "pool_type": "max",
+     "dropout": 0.2,
+     "head": "segments",
+     "n_segments": 16
+    },
+    "head_dropout": 0.5
+   },
+   "seq_params": {
+    "cfg": {
+     "impute": "linear",
+     "scale": "global",
+     "use_mask": true,
+     "cap": null,
+     "resolution": 1,
+     "shuffle_time": false
+    },
+    "mean_": 1.5833114977114058,
+    "std_": 1.1244270403592538
+   },
+   "feat_columns": null,
+   "feat_params": null
+  },
+  {
+   "kind": "nn",
+   "file": "component_3.pt",
+   "arch": "cnn",
+   "model_cfg": {
+    "enc": {
+     "in_ch": 2,
+     "channels": [
+      48,
+      96,
+      192
+     ],
+     "kernel": 3,
+     "pool": 4,
+     "pool_type": "max",
+     "dropout": 0.2,
+     "head": "segments",
+     "n_segments": 16
+    },
+    "head_dropout": 0.5
+   },
+   "seq_params": {
+    "cfg": {
+     "impute": "linear",
+     "scale": "global",
+     "use_mask": true,
+     "cap": null,
+     "resolution": 1,
+     "shuffle_time": false
+    },
+    "mean_": 1.5833114977114058,
+    "std_": 1.1244270403592538
+   },
+   "feat_columns": null,
+   "feat_params": null
+  }
+ ],
+ "weights": [
+  1.0,
+  1.0,
+  1.0,
+  1.0
+ ],
+ "threshold": 0.20888172090053558,
+ "calendar": [
+  "2014-01-01",
+  "2016-10-31"
+ ],
+ "meta": {
+  "model_name": "Equal-weight blend of LightGBM (engineered features) and 3 x 1-D CNN (raw daily sequence)",
+  "components": [
+   "M_lightgbm",
+   "DL_T06_DL_B3_cnn_kernel3",
+   "DL_S_DL_T06_DL_B3_cnn_kernel3_seed43",
+   "DL_S_DL_T06_DL_B3_cnn_kernel3_seed44"
+  ],
+  "cv_experiment": "S_blend_M_lightgbm__DL_ENS_cnn_tuned_3seeds_w0.75",
+  "cv": {
+   "AP_mean": 0.6727384840047094,
+   "AP_std": 0.0184970780144393,
+   "P@100_mean": 0.9759999999999998,
+   "P@500_mean": 0.6876
+  },
+  "threshold_rule": "F1-maximising threshold on pooled out-of-fold predictions of the 36,016 training customers",
+  "budget_share": 0.07688249666814749,
+  "oof_precision": 0.6558324304803178,
+  "oof_recall": 0.5909534656687276,
+  "high_threshold": 0.6971413493156433,
+  "high_budget_share": 0.02,
+  "high_oof_precision": 0.9430555555555556,
+  "training_customers": 36016,
+  "data": "SGCC smart-meter data, 2014-01-01 to 2016-10-31"
+ }
+}

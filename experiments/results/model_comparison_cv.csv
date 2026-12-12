@@ -1,0 +1,15 @@
+model,run,AP,AP sd,AUC,P@100,P@500,R@500,train AP,params,fit s/fold,predict ms/1k
+Rule: mean consumption,B1_rule_level,0.1924,0.0137,0.655,0.44,0.248,0.202,0.191,,0.0,0.2
+"Logistic regression, raw sequence",B3_lr_raw_sequence_C0.01,0.293,0.0106,0.717,0.612,0.362,0.295,0.404,,7.4,44.8
+"Logistic regression, features",M_lr_C0.1,0.3447,0.0142,0.799,0.604,0.425,0.346,0.357,,1.4,20.3
+"Random forest, features",M_random_forest,0.4355,0.0159,0.835,0.768,0.482,0.392,0.963,,13.0,26.5
+"XGBoost, features",M_xgboost,0.5306,0.0151,0.864,0.876,0.561,0.457,0.925,,5.3,3.2
+"LightGBM, features",M_lightgbm,0.5413,0.0194,0.867,0.902,0.57,0.463,0.949,,4.6,5.2
+Autoencoder (unsupervised),DL_E1_ae_weekly,0.1891,0.0127,0.663,0.412,0.25,0.203,0.2,38433.0,22.0,4.0
+"LSTM (2x128, weekly)",DL_R3_lstm_h128_l2_long,0.3975,0.0495,0.795,0.736,0.456,0.371,0.514,216321.0,49.3,7.6
+"GRU (64, weekly)",DL_R2_gru_h64_long,0.4358,0.0225,0.812,0.806,0.491,0.4,0.651,21505.0,41.6,3.7
+Hybrid wide-and-deep (joint),DL_D1_hybrid_both,0.5948,0.0189,0.883,0.926,0.612,0.498,0.898,186817.0,52.2,19.4
+1-D CNN (untuned),DL_B3_cnn_kernel3,0.5963,0.0123,0.884,0.932,0.616,0.501,0.897,162561.0,52.2,18.5
+1-D CNN (tuned),DL_T06_DL_B3_cnn_kernel3,0.6241,0.0177,0.892,0.944,0.647,0.527,0.929,413441.0,91.8,31.5
+"1-D CNN (tuned, 3 seeds)",DL_ENS_cnn_tuned_3seeds,0.6594,0.0183,0.907,0.964,0.681,0.554,,1240323.0,273.9,
+Final: LightGBM + 3 tuned CNNs,S_blend_M_lightgbm__DL_ENS_cnn_tuned_3seeds_w0.75,0.6727,0.0185,0.914,0.976,0.688,0.559,,,278.5,

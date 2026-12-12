@@ -327,3 +327,254 @@ training fold the minority class is not scarce; ranking metrics are invariant to
 re-weighting induces, while SMOTE synthesises implausible customers (interpolated missingness and level
 patterns) and undersampling throws away 90% of the normal customers. The imbalance is handled where it
 matters for the business, in the explicit choice of an inspection threshold (stage 6).
+
+---
+
+## D16 · Sequence representation for neural networks
+
+**Question.** How should the raw daily series be presented to a network: imputation of gaps, mask,
+normalisation, spike capping, resolution? Does order in time matter at all?
+
+**Set-up.** Base 1-D CNN held fixed (3 blocks of two conv-BN-ReLU layers, 32/64/128 channels, kernel 7,
+max-pool 4, segment head pooling to 8 time segments; BCE; AdamW 1e-3; early stopping on the AP of a 10%
+inner split of the training fold). Scalers fitted on training-fold customers only.
+`experiments/dl_experiments.py` phases A and G, notebook 06. Paired deltas vs the base (A1) or vs the
+kernel-3 CNN (B3) for G runs.
+
+| run | representation | AP | Δ (folds better) |
+|---|---|---|---|
+| A1 | log1p, linear interpolation of interior gaps, edge gaps = training mean, **missing mask**, global scaling | 0.5715 ± 0.014 | - |
+| A2 | same, **no mask** | 0.4730 | −0.099 (0/5) |
+| A3 | **per-customer** scaling | 0.5265 | −0.045 (0/5) |
+| A4 | local-median (31 days) imputation | 0.5673 | −0.004 (2/5) |
+| A10 | constant fill (training mean) + mask | 0.5663 ± 0.028 | −0.005 (2/5) |
+| A5 | zero fill + mask (contrast) | 0.5884 | +0.017 (5/5) |
+| A6 | robust spike cap (10 × q95) | 0.5676 | −0.004 (2/5) |
+| A9 | weekly means (148 steps) | 0.5203 | −0.051 (0/5) |
+| A7 | days randomly shuffled per customer (control) | 0.2738 | −0.298 (0/5) |
+| G3 | kernel 3 + local median | 0.5951 | −0.001 (2/5) vs B3 |
+| G2 | kernel 3 + constant fill | 0.5805 ± 0.026 | −0.016 (0/5) vs B3 |
+| G1 | kernel 3 + zero fill (contrast) | 0.6029 | +0.007 (3/5) vs B3 |
+
+**Findings.** (1) Order in time carries most of the signal: shuffling the days removes 0.30 AP,
+leaving less than the linear baseline, so the CNN learns temporal patterns, not a distribution.
+(2) The missingness mask is worth 0.10 AP (consistent with D12). (3) Global scaling beats per-customer
+scaling by 0.045: the absolute level is informative (H5 confirmed for networks). (4) Daily resolution
+beats weekly by 0.05. (5) Capping does not help (consistent with D5). (6) Among imputations, linear
+and local-median are equivalent; a constant fill is worse and less stable. Zero fill is the best
+single variant (+0.017 with kernel 7, +0.007 / 3 of 5 folds with kernel 3): it turns every gap into a
+sharp step down to 0 kWh in the value channel, which emphasises the gap boundaries that the mask already
+encodes.
+
+**Decision.** Linear interpolation + missing mask + global log1p scaling at daily resolution, no capping.
+Zero fill is **not** used although it scores slightly higher: the project rule is that missing readings
+are never treated as zero consumption, and with kernel 3 its advantage is small and inconsistent
+(3/5 folds). The cost of the rule is therefore at most ~0.007 AP in CV.
+
+## D17 · CNN architecture
+
+**Experiments.** One change at a time from the base (phase B), same representation and folds.
+
+| run | change | params | AP | Δ vs base |
+|---|---|---|---|---|
+| A1 | base: 3 blocks, kernel 7, 32-64-128, max pool, segment head | 290k | 0.5715 | - |
+| B1 | 2 blocks | 84k | 0.5450 | −0.027 (0/5) |
+| B2 | 4 blocks | 520k | 0.5492 ± 0.034 | −0.022 (0/5) |
+| B3 | **kernel 3** | 163k | **0.5963 ± 0.012** | **+0.025 (5/5)** |
+| B4 | kernel 15 | 544k | 0.5388 | −0.033 (0/5) |
+| B5 | average pooling | 290k | 0.5502 | −0.021 (0/5) |
+| B6 | 2x channels | 1.0M | 0.5702 | −0.001 (2/5) |
+| A8 | position-free head (global avg + max pool) | 241k | 0.5455 | −0.026 (0/5) |
+
+**Findings.** Short kernels and max pooling, i.e. detectors of sharp local events (steps, gap edges,
+spikes), work best; long kernels smooth them away. The segment head, which keeps *where* in the
+34 months a pattern occurs, beats a position-free head by 0.026: timing matters (the 2016 regime change,
+late level shifts). Depth and width beyond the base add parameters and instability, not accuracy.
+
+**Decision.** CNN with kernel 3 (B3; 163k parameters, ~50 s per fold on an RTX 4050).
+
+## D17b · Recurrent networks (LSTM vs GRU)
+
+**Experiments.** One- and two-layer LSTM/GRU (last output concatenated with the mean of all outputs,
+then an MLP head). Weekly means (148 steps; value + missing-fraction channels) by default, because
+1,035 recurrent steps are slow and hard to train; daily variants as a check. Phase C used the CNN's
+training budget (40 epochs); the first LSTM was still improving at epoch 35-39 with training AP ≈
+validation AP ≈ 0.33 (under-fitted), so phase R repeated the main configurations with 200 epochs,
+lr 3e-3 and patience 20.
+
+| model | steps | budget | params | AP | P@100 | fit s/fold |
+|---|---|---|---|---|---|---|
+| LSTM 64 | weekly | 40 ep | 26k | 0.3199 | 0.62 | 34 |
+| GRU 64 | weekly | 40 ep | 22k | 0.4101 | 0.74 | 32 |
+| LSTM 128 x2 | weekly | 40 ep | 216k | 0.3710 | 0.70 | 42 |
+| GRU 128 x2 | weekly | 40 ep | 166k | 0.4389 | 0.81 | 34 |
+| bi-GRU 64 | weekly | 40 ep | 43k | 0.3959 ± 0.044 | 0.73 | 36 |
+| GRU 64 | daily | 40 ep | 22k | 0.3693 | 0.69 | 60 |
+| LSTM 64 | daily | 40 ep | 26k | 0.2982 | 0.52 | 51 |
+| LSTM 64 | weekly | long | 26k | 0.3861 | 0.74 | 64 |
+| GRU 64 | weekly | long | 22k | 0.4358 | 0.81 | 42 |
+| LSTM 128 x2 | weekly | long | 216k | 0.3975 ± 0.050 | 0.74 | 49 |
+| GRU 128 x2 | weekly | long | 166k | 0.4334 | 0.82 | 49 |
+| GRU 64 | daily | long | 22k | 0.4403 ± 0.052 | 0.81 | 77 |
+
+Paired: GRU beats LSTM by +0.050 (5/5 folds, 1 layer, long budget) and +0.036 (3/5, 2 layers); the
+longer budget adds +0.066 (5/5) for the LSTM and +0.026 (4/5) for the GRU; daily vs weekly GRU (long)
++0.005 (3/5) with twice the fold spread. The CNN (B3) beats the best recurrent model by +0.156 (5/5).
+
+**Findings.** GRUs train faster and reach better optima than LSTMs here (fewer gates, easier
+optimisation on short noisy series). Even with a 5x budget, recurrent models plateau at AP ≈ 0.44,
+far below the CNN. The likely reason: the signal is made of local events (gap edges, abrupt steps,
+spikes) at known positions in a fixed calendar, which convolution + max pooling + a positional head
+capture directly, while a recurrent state has to carry them across hundreds of steps.
+
+**Decision.** Recurrent networks are not used in the final model. GRU is the better recurrent cell.
+
+## D18 · Hybrid wide-and-deep model
+
+**Question.** Is the information in the raw sequence complementary to the 89 engineered features?
+
+**Experiments.** Phase D: CNN branch of B3 (same representation) + MLP on the 89 features
+(median-imputed, quantile→normal, fitted per training fold), concatenated before a joint head; ablations
+with one branch switched off. Late fusion: probability average of separately trained LightGBM and CNN
+out-of-fold predictions (`experiments/select_final.py blend`).
+
+| model | AP | vs CNN (B3) |
+|---|---|---|
+| D3 sequence branch only | 0.5963 | 0.000 (identical to B3, sanity check) |
+| D2 feature branch only (MLP) | 0.4201 | −0.176 (0/5) |
+| D1 both branches, trained jointly | 0.5948 | −0.001 (3/5) |
+| LightGBM on the features (M_lightgbm) | 0.5413 | −0.055 |
+| **0.5 × LightGBM + 0.5 × CNN (late fusion)** | **0.6274 ± 0.015** | **+0.031 (5/5)**; +0.086 (5/5) vs LightGBM |
+
+Other blend weights on the CNN: 0.25 → 0.6025, 0.4 → 0.6216, 0.6 → 0.6282, 0.75 → 0.6233.
+
+**Findings.** The information *is* complementary, but joint training does not exploit it: inside one
+network the feature MLP is weak (0.42 vs 0.54 for LightGBM on the same features) and the CNN dominates
+the shared head. Averaging two strong, differently built models gains 0.03–0.09 AP on every fold. Weights
+0.5 and 0.6 are within 0.001; equal weights are kept rather than a weight fitted to these folds.
+
+**Decision.** The jointly trained hybrid is not used. The late-fusion blend is the leading candidate
+for the final model (confirmed in D21).
+
+## D19 · Autoencoder anomaly detection
+
+**Experiments.** Convolutional autoencoder (stride-2 encoder, transposed-conv decoder) trained on the
+normal customers of each training fold only, masked reconstruction MSE (missing days excluded from the
+loss); anomaly score = reconstruction error. Labels used only for evaluation.
+
+| run | input | AP | P@100 |
+|---|---|---|---|
+| E1 | weekly, global scaling | 0.1891 ± 0.013 | 0.41 |
+| E2 | daily, global scaling | 0.1646 | 0.38 |
+| E3 | weekly, per-customer scaling | 0.1120 | 0.18 |
+
+**Findings.** Unsupervised scores are 2.2x better than random (prevalence 0.085) but no better than the
+single "mean consumption" rule (0.192) and far below any supervised model. Many normal customers have
+unusual profiles and many thieves look ordinary, so "unusual" is a weak proxy for "theft" here. Removing
+the level (per-customer scaling) makes the score almost useless, again showing the level is the main
+thing an unsupervised model notices.
+
+**Decision.** Not used in the final model. Useful only where labels are unavailable.
+
+## D20 · Class imbalance for neural networks
+
+**Experiments.** Best CNN (B3 ≡ D3) with plain BCE vs weighted BCE (n_neg/n_pos ≈ 10.7), square-root
+weight (3.3), focal loss (γ = 2, α = 0.5) and a class-balanced sampler (oversampling); training folds
+only.
+
+| loss / sampling | AP | Δ vs BCE (folds better) |
+|---|---|---|
+| BCE | **0.5963** | - |
+| weighted BCE | 0.5723 | −0.024 (1/5) |
+| square-root weighted BCE | 0.5857 | −0.011 (2/5) |
+| focal loss | 0.5986 | +0.002 (3/5) |
+| oversampling | 0.5715 | −0.025 (1/5) |
+
+**Findings.** Re-weighting and oversampling hurt, as for the traditional models (D15). Focal loss is
+indistinguishable from BCE: the SD of its per-fold differences from BCE (0.023)
+is ten times the mean gain.
+
+**Decision.** Plain BCE.
+
+## D17c · CNN tuning and seed robustness
+
+**Experiments.** Random search, 12 configurations around the kernel-3 CNN (learning rate, weight decay,
+batch size, dropout, head dropout, kernel 3/5, channel widths, number of head segments), same folds
+(phase T). A first search drew kernels from {5, 7, 11}, which excluded the kernel phase B had just
+shown to be best; it was stopped after 6 trials and discarded. Because the winner is the maximum of 12
+noisy estimates, the best configuration and the untuned CNN were both re-trained with two further seeds
+(weight initialisation, batch order and inner early-stopping split all change; phase S).
+
+**Results.** Ten of 12 trials were worse than the untuned CNN (0.495–0.568 for most). Best trial T06
+(lr 5e-4, weight decay 1e-5, batch 128, dropout 0.2, head dropout 0.5, kernel 3, channels 48-96-192,
+16 head segments; 413k parameters): AP 0.6241 vs 0.5963, +0.028 (4/5 folds). Seed check:
+
+| config | seed 42 | seed 43 | seed 44 | mean |
+|---|---|---|---|---|
+| untuned CNN (B3) | 0.5963 | 0.5968 | 0.5903 | 0.5944 |
+| tuned CNN (T06) | 0.6241 | 0.6281 | 0.6213 | **0.6245** |
+
+T06 beats B3 in 14 of 15 seed × fold pairs (+0.030 on average); seed-to-seed spread of a configuration's
+mean AP is ≈ 0.003. The two good trials share a finer positional head (16 segments; every 4-segment trial
+was poor), consistent with D17's finding that *when* a pattern occurs matters.
+
+**Decision.** Use the T06 configuration. Averaging the three seeds' predictions adds a further
++0.035 (AP 0.6594, 5/5 folds), i.e. single networks carry substantial variance.
+
+## D21 · Final model
+
+**Candidates (5-fold CV on the 36,016 training customers):**
+
+| model | AP | AUC | P@100 | P@500 | R@500 |
+|---|---|---|---|---|---|
+| LightGBM, 89 engineered features | 0.5413 ± 0.019 | 0.867 | 0.902 | 0.570 | 0.463 |
+| CNN, raw sequence (untuned, 1 seed) | 0.5963 ± 0.012 | 0.884 | 0.932 | 0.616 | 0.501 |
+| CNN tuned, 1 seed | 0.6241 ± 0.018 | 0.892 | 0.944 | 0.647 | 0.527 |
+| CNN tuned, mean of 3 seeds | 0.6594 ± 0.018 | 0.907 | 0.964 | 0.681 | 0.554 |
+| 0.5 LightGBM + 0.5 CNN (untuned) | 0.6274 ± 0.015 | 0.898 | 0.950 | 0.646 | 0.526 |
+| **equal-weight mean of LightGBM + 3 tuned CNNs** | **0.6727 ± 0.019** | **0.914** | **0.976** | **0.688** | **0.559** |
+
+Blend weight on the CNN average: 0.5 → 0.6609, 0.6 → 0.6687, 0.7 → 0.6724, 0.75 → 0.6727, 0.8 → 0.6723.
+The pre-specified rule "equal weight per model" (0.25 each) sits on this flat optimum, so no weight is fitted
+to the folds. The final blend beats the CNN ensemble alone by +0.013 on all 5 folds (SD 0.003) and
+LightGBM alone by +0.131.
+
+**Decision.** Final model = equal-weight mean of the probabilities of LightGBM (default configuration,
+D14) and three seeds of the tuned CNN (D17c), each refitted on all training customers
+(`experiments/final_models.py`, CNNs with early stopping on a 10% inner split), assembled with
+`experiments/assemble_final.py` into `models/final/` (7.1 MB: LightGBM text model, three PyTorch state
+dicts, `pipeline.json` with sequence-scaler statistics, feature list, weights and thresholds; no pickles).
+
+The extra complexity is justified: the simplest strong model (LightGBM) is 0.13 AP worse, and the
+blend scores 1,000 customers in well under a second on a CPU. The two halves are also complementary in a
+way that matters for explanation: LightGBM gives per-feature TreeSHAP reasons, the CNN gives
+time-localised attributions.
+
+**Caveats.** Many choices (representation, architecture, tuning, seed averaging, blending) were made on
+the same five folds, so the CV estimate of the final model is optimistic. The locked test set measures
+it once (stage 7).
+
+## D22 · Operating threshold (inspection budget)
+
+**Question.** Above which score should a customer be recommended for inspection?
+
+**Evidence.** Pooled out-of-fold scores of the final blend (36,016 training customers, 8.53% thieves;
+`experiments/results/operating_points_S_blend_M_lightgbm__DL_ENS_cnn_tuned_3seeds_w0.75.csv`):
+
+| inspect top | threshold | precision | recall | thieves per 500 inspections (random: 43) |
+|---|---|---|---|---|
+| 1% | 0.844 | 0.989 | 0.116 | 494 |
+| 2% | 0.697 | 0.943 | 0.221 | 472 |
+| 5% | 0.353 | 0.785 | 0.460 | 392 |
+| 7.7% (F1-optimal) | **0.209** | 0.656 | 0.591 | 328 |
+| 10% | 0.145 | 0.561 | 0.658 | 281 |
+| 20% | 0.055 | 0.346 | 0.812 | 173 |
+
+The F1-optimal point is stable across folds: budget 6.9–8.1%, threshold 0.18–0.24, F1 0.61–0.65.
+
+**Decision.** Recommend inspection when score ≥ **0.209** (≈ 7.7% of customers, about 490 inspections
+per 6,356 customers, OOF precision 0.66 / recall 0.59). Customers with score ≥ **0.697** (the top 2%,
+OOF precision 0.94) are flagged as *high priority*. Without real inspection costs and recovery values,
+F1 is a neutral trade-off between wasted inspections and missed thieves; the table above lets a utility
+choose another budget. The OOF scores come from fold models while the final model is refitted on all
+training data, so the flagged share on the test set is checked against the 7.7% target in stage 7.

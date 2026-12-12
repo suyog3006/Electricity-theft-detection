@@ -1,4 +1,5 @@
-# Versions used to produce the results in this repository (Python 3.11).
+# Versions used to produce the results in this repository (Python 3.11, Windows 11, CUDA 12.6).
+# For the app alone, see app/requirements.txt.
 numpy==2.4.6
 pandas==2.2.2
 scipy==1.15.3
@@ -6,6 +7,18 @@ scikit-learn==1.6.1
 matplotlib==3.10.3
 pyarrow==20.0.0
 joblib==1.5.1
+# models
+lightgbm==4.6.0
+xgboost==3.0.2
+imbalanced-learn==0.13.0
+# PyTorch: install the build for your platform from https://pytorch.org (results used 2.10.0+cu126);
+# the CPU build is enough to run the saved pipeline and the app.
+torch==2.10.0
+# automatic feature extraction (comparison only, D13)
+tsfresh==0.21.2
+# app
+streamlit==1.55.0
+plotly==5.23.0
 # notebooks
 nbformat==5.10.4
 nbconvert==7.16.6

@@ -116,15 +116,44 @@ def phase_C(r: Runner):
           features="daily steps (1035)")
 
 
-def phase_D(r: Runner):
+def phase_R(r: Runner):
+    """Recurrent nets with a larger training budget (added after C1 stopped at epoch 35-39 of 40 with
+    training AP = validation AP ~ 0.33, i.e. still under-fitted). Same folds, same early stopping rule."""
+    wk = RepConfig(resolution=7)
+    long = TR.TrainConfig(epochs=200, lr=3e-3, patience=20, lr_patience=6)
+    r.run("DL_R1_lstm_h64_long", "rnn", {"cell": "lstm", "hidden": 64}, wk, long, features="weekly, long budget")
+    r.run("DL_R2_gru_h64_long", "rnn", {"cell": "gru", "hidden": 64}, wk, long, features="weekly, long budget")
+    r.run("DL_R3_lstm_h128_l2_long", "rnn", {"cell": "lstm", "hidden": 128, "layers": 2, "dropout": 0.2}, wk, long,
+          features="weekly, 2 layers, long budget")
+    r.run("DL_R4_gru_h128_l2_long", "rnn", {"cell": "gru", "hidden": 128, "layers": 2, "dropout": 0.2}, wk, long,
+          features="weekly, 2 layers, long budget")
+    r.run("DL_R5_gru_h64_daily_long", "rnn", {"cell": "gru", "hidden": 64}, RepConfig(), long,
+          features="daily steps (1035), long budget")
+
+
+def phase_D(r: Runner, best: str | None = None):
+    """Hybrid ablation. With --best, the CNN branch and input representation are those of that run."""
     F = r.features()
     nf = F.shape[1]
-    enc = {**BASE_ENC}
-    r.run("DL_D1_hybrid_both", "hybrid", {"enc": enc, "n_features": nf}, Feng=F, features=f"CNN + {nf} engineered")
-    r.run("DL_D2_hybrid_features_only", "hybrid", {"enc": enc, "n_features": nf, "use_seq": False}, Feng=F,
-          features=f"{nf} engineered only (MLP)")
-    r.run("DL_D3_hybrid_sequence_only", "hybrid", {"enc": enc, "n_features": nf, "use_feat": False}, Feng=F,
-          features="CNN branch only")
+    enc, rep = {**BASE_ENC}, RepConfig()
+    if best:
+        row = E.load_results().set_index("experiment").loc[best]
+        enc, rep = json.loads(row["model_cfg"])["enc"], RepConfig(**json.loads(row["rep"]))
+    r.run("DL_D1_hybrid_both", "hybrid", {"enc": enc, "n_features": nf}, rep, Feng=F,
+          features=f"CNN + {nf} engineered", base_run=best or "base")
+    r.run("DL_D2_hybrid_features_only", "hybrid", {"enc": enc, "n_features": nf, "use_seq": False}, rep, Feng=F,
+          features=f"{nf} engineered only (MLP)", base_run=best or "base")
+    r.run("DL_D3_hybrid_sequence_only", "hybrid", {"enc": enc, "n_features": nf, "use_feat": False}, rep, Feng=F,
+          features="CNN branch only", base_run=best or "base")
+
+
+def phase_G(r: Runner):
+    """Combinations of the best single changes from phases A and B (added after those results)."""
+    k3 = cnn({"kernel": 3})
+    r.run("DL_G1_cnn_k3_zerofill", "cnn", k3, RepConfig(impute="zero"), features="kernel 3 + zero fill + mask")
+    r.run("DL_G2_cnn_k3_meanfill", "cnn", k3, RepConfig(impute="mean"), features="kernel 3 + constant fill + mask")
+    r.run("DL_G3_cnn_k3_localmedian", "cnn", k3, RepConfig(impute="local_median31"),
+          features="kernel 3 + local-median imputation + mask")
 
 
 def phase_E(r: Runner):
@@ -149,14 +178,63 @@ def phase_F(r: Runner, best: str):
               features=f"imbalance: {tag}", imbalance=tag)
 
 
+def phase_T(r: Runner, best: str, n_iter: int = 12, seed: int = 7):
+    """Random search around the best supervised CNN (architecture + optimisation), same folds.
+    The kernel range stays at the short kernels that won phase B (a first search over 5/7/11 left out
+    kernel 3 by mistake and was discarded)."""
+    row = E.load_results().set_index("experiment").loc[best]
+    if row["model"] not in ("cnn", "hybrid"):
+        raise ValueError("phase T tunes CNN-based models")
+    base_cfg = json.loads(row["model_cfg"])
+    rep = RepConfig(**json.loads(row["rep"]))
+    base_t = json.loads(row["train_cfg"])
+    Feng = r.features() if row["model"] == "hybrid" and base_cfg.get("use_feat", True) else None
+    rng = np.random.default_rng(seed)
+    space = {"lr": [3e-4, 5e-4, 1e-3, 2e-3], "weight_decay": [1e-5, 1e-4, 1e-3, 1e-2],
+             "batch_size": [128, 256, 512], "dropout": [0.0, 0.1, 0.2, 0.3], "head_dropout": [0.2, 0.3, 0.5],
+             "kernel": [3, 5], "channels": [(32, 64, 128), (16, 32, 64), (48, 96, 192)],
+             "n_segments": [4, 8, 16]}
+    for i in range(n_iter):
+        pick = {k: v[rng.integers(len(v))] for k, v in space.items()}
+        enc = {**base_cfg["enc"], "dropout": pick["dropout"], "kernel": pick["kernel"],
+               "channels": tuple(pick["channels"]), "n_segments": pick["n_segments"]}
+        cfg = {**base_cfg, "enc": enc, "head_dropout": pick["head_dropout"]}
+        tc = TR.TrainConfig(**{**base_t, "lr": pick["lr"], "weight_decay": pick["weight_decay"],
+                               "batch_size": pick["batch_size"]})
+        r.run(f"DL_T{i:02d}_{best}", row["model"], cfg, rep, tc, Feng=Feng, features="random search",
+              tuning=json.dumps({k: (list(v) if isinstance(v, tuple) else v) for k, v in pick.items()}))
+
+
+def phase_S(r: Runner, runs: list[str], seeds=(43, 44)):
+    """Seed check: re-train logged runs with other initialisation/shuffling seeds (same folds), to see
+    whether a selected configuration's advantage survives a new random start."""
+    R = E.load_results().set_index("experiment")
+    for run in runs:
+        row = R.loc[run]
+        cfg, rep = json.loads(row["model_cfg"]), RepConfig(**json.loads(row["rep"]))
+        base_t = json.loads(row["train_cfg"])
+        Feng = r.features() if row["model"] == "hybrid" and cfg.get("use_feat", True) else None
+        for sd in seeds:
+            r.run(f"DL_S_{run}_seed{sd}", row["model"], cfg, rep, TR.TrainConfig(**{**base_t, "seed": sd}),
+                  Feng=Feng, features=f"seed check of {run}", seed_of=run)
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("phases", nargs="+")
-    ap.add_argument("--best", default=None, help="logged run used as the base for phase F")
+    ap.add_argument("--best", default=None, help="logged run used as the base for phases F and T")
+    ap.add_argument("--n", type=int, default=12)
+    ap.add_argument("--runs", nargs="*", default=[], help="logged runs for phase S")
     a = ap.parse_args()
     r = Runner()
     for p in a.phases:
         if p == "F":
             phase_F(r, a.best)
+        elif p == "D":
+            phase_D(r, a.best)
+        elif p == "T":
+            phase_T(r, a.best, a.n)
+        elif p == "S":
+            phase_S(r, a.runs)
         else:
             globals()[f"phase_{p}"](r)

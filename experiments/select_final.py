@@ -50,6 +50,21 @@ def blend(a: str, b: str, weights: list[float]) -> None:
               f"({c['wins_b']}/5)   vs {b}: {E.compare(b, name)['mean_delta']:+.4f} ({E.compare(b, name)['wins_b']}/5)")
 
 
+def average(name: str, runs: list[str]) -> None:
+    """Mean of several runs' OOF probabilities (e.g. one CNN trained with different seeds)."""
+    tr, folds = D.load_train()
+    s = np.mean([E.load_oof(r) for r in runs], axis=0)
+    R = E.load_results().set_index("experiment")
+    rows = [{"fold": k, **E.metric_dict(tr.y[va], s[va])} for k, (_, va) in enumerate(D.iter_folds(folds))]
+    meta = {"model": "average", "features": " + ".join(runs), "n_features": np.nan,
+            "fit_s_mean": float(sum(R.loc[r, "fit_s_mean"] for r in runs)),
+            "n_params": float(sum(R.loc[r, "n_params"] for r in runs)), "notes": f"mean of {len(runs)} runs"}
+    row = E.log_result(name, rows, meta, s)
+    print(f"{name}: AP {row['AP_mean']:.4f} ± {row['AP_std']:.4f}",
+          "| vs first run:", {k: round(v, 4) if isinstance(v, float) else v for k, v in E.compare(runs[0], name).items()
+                              if k in ("mean_delta", "wins_b")})
+
+
 def operating_table(y: np.ndarray, s: np.ndarray, budgets=BUDGETS) -> pd.DataFrame:
     order = np.argsort(-s, kind="stable")
     ys = y[order]
@@ -103,8 +118,11 @@ if __name__ == "__main__":
     b = sub.add_parser("blend"); b.add_argument("a"); b.add_argument("b")
     b.add_argument("--weights", default="0.25,0.5,0.75")
     t = sub.add_parser("threshold"); t.add_argument("name")
+    a = sub.add_parser("average"); a.add_argument("name"); a.add_argument("runs", nargs="+")
     args = ap.parse_args()
     if args.cmd == "blend":
         blend(args.a, args.b, [float(w) for w in args.weights.split(",")])
+    elif args.cmd == "average":
+        average(args.name, args.runs)
     else:
         threshold(args.name)

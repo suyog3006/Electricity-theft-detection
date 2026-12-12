@@ -1,0 +1,5 @@
+# saved models are byte-exact artifacts: never convert line endings
+models/** -text
+*.pt binary
+*.parquet binary
+*.npz binary
