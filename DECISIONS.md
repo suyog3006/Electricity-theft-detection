@@ -162,3 +162,36 @@ per-customer scaling · H6 sequence models need a monthly-scale receptive field.
 **Decision.** log1p(kWh) is the base scale for every model input. Tree models are unaffected; for
 linear models and neural networks, the scaling choice (global vs per-customer, spike capping) is an
 experiment in stages 3-5 rather than an assumption.
+
+---
+
+## D9 · Evaluation protocol and metrics
+
+**Question.** How should models be compared, given 8.5% prevalence and an inspection-driven use case?
+
+**Decision.**
+- **Primary metric: average precision (PR-AUC).** Threshold-free and focused on the positive class.
+  Accuracy is not used: an all-"normal" predictor is 91.5% accurate.
+- **Operational metrics:** precision and recall in the top K = 100 / 500 ranked customers, and F1 when
+  the top 500 are flagged. Validation folds (≈7,203 customers) are within 13% of the test size
+  (6,356), so these K values mean nearly the same thing in CV and on the test set.
+- ROC-AUC and MAP@100 are reported for comparison with Zheng et al. (2018) but not used for decisions.
+- Training-fold AP is logged for every model to expose overfitting.
+- All models use the same 5 folds. Comparisons are **paired** (per-fold delta, wins out of 5),
+  because the fold-to-fold AP standard deviation (≈0.01) is larger than many model differences.
+- Every run is logged to `experiments/results/cv_results.csv` (plus per-fold JSON).
+
+---
+
+## D10 · Baselines (notebook 03)
+
+| Baseline | AP (mean ± sd, 5 folds) | P@100 | P@500 | train AP |
+|---|---|---|---|---|
+| B0 majority (constant) | 0.085 ± 0.000 | 0.10 | 0.07 | 0.085 |
+| B1 rule: mean consumption | 0.192 ± 0.014 | 0.44 | 0.25 | - |
+| B2 rule: mean + upward break (rank average) | 0.212 ± 0.007 | 0.42 | 0.29 | - |
+| B3 logistic regression, raw daily log1p (C = 0.01) | **0.293 ± 0.011** | 0.61 | 0.36 | 0.404 |
+| B4 logistic regression, 10 level features | 0.222 ± 0.010 | 0.39 | 0.30 | 0.222 |
+
+B3's regularisation was chosen from C ∈ {0.001, 0.01, 0.1} (AP 0.286 / 0.293 / 0.267).
+**B3 is the bar** that engineered-feature models and neural networks must beat.
