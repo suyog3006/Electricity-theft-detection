@@ -251,3 +251,79 @@ removed around inspections (artefact, not transferable). The data cannot disting
 **Decision.** Keep missingness features (they are available at prediction time). Carry a
 **behaviour-only variant** (no missing group; CV AP 0.463) to the final evaluation as a sensitivity
 analysis, and document the dependence as a key limitation.
+
+---
+
+## D13 · Automatic feature extraction (tsfresh)
+
+**Question.** Engineered-feature gains plateaued (the last four groups added ≤ 0.008 AP each). Do automatically
+extracted time-series features add information?
+
+**Experiment.** tsfresh 0.21 `EfficientFCParameters` on weekly means of log1p consumption (148 weeks,
+interior gaps interpolated): 777 features per customer, 658 kept after dropping mostly-empty/constant
+columns, no supervised tsfresh selection (it would leak unless re-run inside each fold). Extraction: 7 min
+on 12 cores. Same LightGBM probe and folds (`experiments/tsfresh_features.py`).
+
+**Results.** tsfresh alone: AP 0.426 (−0.115 vs the 89 engineered features, 0/5 folds better).
+Engineered + tsfresh (747 features): −0.005 (1/5 folds better).
+
+**Decision.** Do not use tsfresh. It is worse alone (its weekly inputs carry no explicit missingness
+pattern) and adds nothing on top of the engineered set while multiplying feature count by 8. The question
+"do automatically learned representations add to engineered features?" is answered instead by the
+sequence networks and the hybrid model (D18).
+
+---
+
+## D14 · Traditional model family and tuning
+
+**Question.** Which traditional learner should represent "engineered features + classical ML", and
+does tuning change the answer?
+
+**Experiments.** Six families on the 89 selected features, untuned, same folds
+(`experiments/traditional_ml.py models`), then learning curves (10–100% of each training fold) and a
+40-trial random search for LightGBM (`curves`, `tune`). Notebook 05.
+
+| model | AP | P@100 | P@500 | train AP | fit s/fold | predict ms/1k | vs LightGBM |
+|---|---|---|---|---|---|---|---|
+| LightGBM | **0.5413 ± 0.019** | 0.902 | 0.570 | 0.949 | 4.6 | 5.2 | - |
+| XGBoost | 0.5306 ± 0.015 | 0.876 | 0.561 | 0.925 | 5.3 | 3.2 | −0.011 (0/5) |
+| HistGradientBoosting | 0.5264 ± 0.014 | 0.866 | 0.556 | 0.945 | 8.8 | 17.3 | −0.015 (0/5) |
+| Random forest | 0.4355 ± 0.016 | 0.768 | 0.482 | 0.963 | 13.0 | 26.5 | −0.106 (0/5) |
+| Extra trees | 0.4197 ± 0.016 | 0.736 | 0.475 | 0.912 | 2.2 | 27.7 | −0.122 (0/5) |
+| Logistic regression (C=0.1) | 0.3447 ± 0.014 | 0.604 | 0.425 | 0.357 | 1.4 | 20.3 | −0.197 (0/5) |
+
+Logistic regression is insensitive to C (0.342 / 0.345 / 0.346 for C = 0.01 / 0.1 / 1).
+
+Learning curves (mean validation AP at 10 / 25 / 50 / 75 / 100% of a training fold):
+LightGBM 0.389 / 0.441 / 0.487 / 0.521 / 0.541 (still rising, training AP ≈ 0.95–1.0: variance-limited);
+logistic regression 0.304 / 0.324 / 0.336 / 0.342 / 0.345 (train ≈ validation: bias-limited).
+
+Tuning: best of 40 trials AP 0.5450 vs default 0.5413 → +0.0037, better on 3/5 folds, SD of the
+fold difference 0.005; median trial 0.5286. The tuned model (1,395 trees, 99 leaves) fits 4.5x and
+scores 5x slower.
+
+**Decision.** LightGBM with the default configuration is the traditional representative. The tuning
+gain is within noise and selection-biased (maximum of 40 estimates on the same folds), so the simpler,
+faster configuration is kept. The learning curve says more labelled data would help more than tuning.
+
+## D15 · Class imbalance (traditional models)
+
+**Question.** Does correcting the 8.5% / 91.5% imbalance improve ranking quality?
+
+**Experiments.** All corrections applied to training folds only (resamplers inside an imblearn
+pipeline; validation folds never resampled), same folds, AP and P@K (`traditional_ml.py imbalance`).
+
+| treatment | LightGBM AP | vs none | Logistic regression AP | vs none |
+|---|---|---|---|---|
+| none | **0.5413** | - | **0.3447** | - |
+| class weights (balanced) | 0.5245 | −0.017 (0/5) | 0.3282 | −0.017 (0/5) |
+| sqrt(n_neg/n_pos) weight | 0.5342 | −0.007 (0/5) | - | - |
+| random oversampling | 0.5306 | −0.011 (0/5) | - | - |
+| SMOTE | 0.4978 | −0.044 (0/5) | 0.2747 | −0.070 (0/5) |
+| random undersampling | 0.4653 | −0.076 (0/5) | 0.3206 | −0.024 (0/5) |
+
+**Decision.** No imbalance correction. Every treatment lowers AP on every fold. With ~2,460 thieves per
+training fold the minority class is not scarce; ranking metrics are invariant to the prior shift that
+re-weighting induces, while SMOTE synthesises implausible customers (interpolated missingness and level
+patterns) and undersampling throws away 90% of the normal customers. The imbalance is handled where it
+matters for the business, in the explicit choice of an inspection threshold (stage 6).

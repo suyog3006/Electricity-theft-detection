@@ -233,3 +233,20 @@ print(tmp.groupby("s16_band", observed=True).y.agg(["size", "mean"]).round(3).to
 # dependence is documented as a key limitation. Sequence models see missingness through the mask
 # channel; the no-mask ablation (DL_A2) measures how much they rely on it.
 
+
+# %% [markdown]
+# ## 8. Automatic features: tsfresh (D13)
+# Engineered-feature gains plateaued, so tsfresh (`EfficientFCParameters`, 777 features on weekly
+# log means, `experiments/tsfresh_features.py`) was compared on the same folds.
+
+# %%
+for n in ["F_tsfresh_only", "F_engineered_plus_tsfresh"]:
+    print(f"{n:28s} AP {R.loc[n, 'AP_mean']:.4f} ± {R.loc[n, 'AP_std']:.4f}  features {int(R.loc[n, 'n_features'])}"
+          f"  vs engineered: {paired(full, n)}")
+
+# %% [markdown]
+# **Findings.** tsfresh alone reaches AP 0.426, far below the engineered set (−0.115, 0/5 folds), and
+# adding its 658 usable features to the engineered set does not help (−0.005, 1/5 folds). Its
+# generic statistics on interpolated weekly series do not see the gap structure that the engineered
+# missingness features encode. **tsfresh is not used.** Whether *learned* representations add to the
+# engineered features is tested by the hybrid network in notebook 06.
