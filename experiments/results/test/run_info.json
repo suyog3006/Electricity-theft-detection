@@ -1,0 +1,10 @@
+{
+ "evaluated_at": "2026-12-12 21:33",
+ "n": 6356,
+ "n_theft": 542,
+ "final_threshold": 0.20888172090053558,
+ "final_high_threshold": 0.6971413493156433,
+ "final_predict_seconds_all_test": 4.433176200000162,
+ "pipeline_vs_components_max_abs_diff": 1.1102230246251565e-16,
+ "git_commit_of_frozen_model": "5be5350"
+}

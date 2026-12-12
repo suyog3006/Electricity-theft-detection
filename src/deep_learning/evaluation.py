@@ -43,9 +43,10 @@ def saliency(model, A: np.ndarray, F: np.ndarray | None = None) -> np.ndarray:
 
 @torch.no_grad()
 def occlusion(model, A: np.ndarray, F: np.ndarray | None = None, window: int = 30, stride: int = 15) -> tuple[np.ndarray, np.ndarray]:
-    """Drop in theft probability when a window of days is replaced by 'missing at the mean level'
-    (value 0, mask 1). Returns (window centres, delta of shape (n, n_windows)); positive = the window
-    pushed the score up."""
+    """Drop in theft probability when a window of days is replaced by ordinary, fully observed
+    consumption at the training-mean level (value 0, mask 0: the same reference as the integrated-
+    gradients baseline). Returns (window centres, delta of shape (n, n_windows)); positive = the
+    window's actual readings (including any gaps) pushed the score up."""
     model = model.to(DEVICE).eval()
     x = torch.as_tensor(A, device=DEVICE, dtype=torch.float32)
     f = None if F is None else torch.as_tensor(F, device=DEVICE, dtype=torch.float32)
@@ -57,6 +58,6 @@ def occlusion(model, A: np.ndarray, F: np.ndarray | None = None, window: int = 3
         xo = x.clone()
         xo[:, 0, s:s + window] = 0.0
         if xo.shape[1] > 1:
-            xo[:, 1, s:s + window] = 1.0
+            xo[:, 1, s:s + window] = 0.0
         out[:, j] = (base - torch.sigmoid(_logit(model, xo, f))).cpu().numpy()
     return starts + window // 2, out

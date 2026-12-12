@@ -578,3 +578,53 @@ OOF precision 0.94) are flagged as *high priority*. Without real inspection cost
 F1 is a neutral trade-off between wasted inspections and missed thieves; the table above lets a utility
 choose another budget. The OOF scores come from fold models while the final model is refitted on all
 training data, so the flagged share on the test set is checked against the 7.7% target in stage 7.
+
+## D23 · Locked test evaluation (single run)
+
+**Procedure.** The final pipeline was frozen in commit `5be5350` and the evaluation script in
+`bf0dda6` before its only run (2026-12-12 21:33). `experiments/evaluate_test.py` scored the 6,356
+held-out customers (542 thieves) with the final pipeline and each family's representative refitted on
+all training customers, stored scores and metrics in `experiments/results/test/`, and refuses to run
+again. Notebook 07 reads the stored scores. The saved pipeline reproduces the mean of its separately
+saved components to 1e-16.
+
+**Results (test set).**
+
+| model | test AP (95% bootstrap CI) | CV AP | AUC | P@100 | P@500 | R@500 |
+|---|---|---|---|---|---|---|
+| **Final: LightGBM + 3 tuned CNNs** | **0.679 (0.646-0.716)** | 0.673 | 0.920 | 0.95 | 0.642 | 0.592 |
+| CNN tuned, 3 seeds | 0.656 (0.620-0.694) | 0.659 | 0.910 | 0.93 | 0.644 | 0.594 |
+| CNN tuned, 1 seed | 0.612 (0.576-0.652) | 0.624 | 0.889 | 0.90 | 0.618 | 0.570 |
+| Hybrid wide-and-deep | 0.607 (0.569-0.647) | 0.595 | 0.889 | 0.91 | 0.598 | 0.552 |
+| CNN untuned | 0.595 (0.558-0.634) | 0.596 | 0.880 | 0.93 | 0.592 | 0.546 |
+| LightGBM | 0.536 (0.498-0.577) | 0.541 | 0.868 | 0.85 | 0.542 | 0.500 |
+| XGBoost | 0.526 (0.489-0.566) | 0.531 | 0.863 | 0.85 | 0.540 | 0.498 |
+| GRU | 0.472 (0.434-0.513) | 0.436 | 0.831 | 0.79 | 0.492 | 0.454 |
+| LightGBM, behaviour-only | 0.467 (0.430-0.510) | 0.463 | 0.844 | 0.75 | 0.496 | 0.458 |
+| LSTM | 0.442 (0.407-0.484) | 0.397 | 0.803 | 0.84 | 0.460 | 0.424 |
+| Random forest | 0.440 (0.404-0.484) | 0.435 | 0.835 | 0.73 | 0.454 | 0.419 |
+| Logistic regression, features | 0.350 (0.315-0.392) | 0.345 | 0.796 | 0.66 | 0.390 | 0.360 |
+| Logistic regression, raw sequence | 0.312 (0.276-0.352) | 0.293 | 0.749 | 0.59 | 0.364 | 0.336 |
+| Autoencoder | 0.193 (0.170-0.223) | 0.189 | 0.682 | 0.42 | 0.244 | 0.225 |
+| Rule: mean consumption | 0.190 (0.166-0.220) | 0.192 | 0.670 | 0.35 | 0.242 | 0.223 |
+
+Paired bootstrap: final − CNN ensemble +0.023 (+0.012 to +0.036); final − LightGBM +0.143
+(+0.114 to +0.172).
+
+Decision rule fixed in D22: score ≥ 0.209 flags 413 customers (6.5%; OOF target 7.7%), TP 298, FP 115,
+FN 244, TN 5,699 → precision 0.72, recall 0.55, F1 0.624 (best possible F1 on test: 0.627).
+High-priority tier (≥ 0.697): 123 flagged, precision 0.943. 500 inspections find 321 thieves (random
+43, LightGBM 271).
+
+**Findings beyond the headline.** (1) CV estimates held: no measurable optimism from selecting on the
+same folds. (2) Scores rank well but are not calibrated (mid-range scores understate the theft rate by
+about half), so the app shows a risk score and threshold-based decisions. (3) Missingness: dropping it
+costs LightGBM 0.069 AP, but the final model still reaches AP 0.617 on customers with ≤ 5% missing
+days. (4) Top-scored thieves and top-scored normal customers share a "long gap, then higher use"
+shape consistent with post-inspection meter replacement; missed thieves have steady, ordinary-looking
+consumption. (5) Explanations: TreeSHAP mass is spread over monthly levels, missingness and change,
+with non-monotonic missingness effects; CNN attributions concentrate on 2016 consumption.
+
+**Disclosure.** Nothing that affects predictions was changed after the test run. Afterwards only the
+occlusion reference used for explanations ("missing" → "ordinary observed consumption") and figure
+layouts were revised.
