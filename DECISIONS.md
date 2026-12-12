@@ -117,3 +117,48 @@ customers are mostly normal. The theft rate is non-monotonic in zero share: 7.5%
 
 **Hypothesis H2.** Intermittent zero spells inside active consumption are informative, while overall
 zero share is not. Zero readings are kept as real observations.
+
+---
+
+## D7 · What the EDA says about where the signal is (notebook 02)
+
+**Question.** Is the class difference mainly statistical/behavioural, local-temporal, long-range
+sequential, or a combination? Which hypotheses should stages 4-5 test?
+
+**Evidence (training customers, univariate average precision; prevalence 0.085).**
+
+| Family | Best single statistic | AP | Direction |
+|---|---|---|---|
+| Level | customer mean kWh/day | 0.191 | higher = theft |
+| Long-range change | level shift at best monthly change point | 0.162 | upward shift = theft |
+| Dependence | autocorrelation lag 1 | 0.140 | higher = theft (non-stationarity) |
+| Missingness | longest interior gap | 0.122 | longer = theft |
+| Year-on-year | log(2016 / 2015 Jan-Oct mean) | 0.116 | increase = theft |
+| Zeros | any zero statistic | ≤ 0.093 | none |
+| Weekly / seasonal | day-of-week or month amplitude | ≤ 0.091 | none |
+
+- Theft-labelled customers consume more (median 8.8 vs 5.5 kWh/day).
+- Relative to their own mean, theft-labelled consumption *rises* over 2014 → 2016 (0.82 → 0.92 → 1.19;
+  normal customers 1.00 → 0.93 → 1.05).
+- Weekly periodicity is weak in both classes; zero spells (inside, before or after active use) are
+  uninformative on their own.
+
+**Interpretation and caveat.** The strongest temporal signal is an *upward* level shift. One plausible
+mechanism is label timing (metering corrected after an inspection), which would make part of the
+signal a consequence of detection. Inspection dates are not available, so this is reported as a
+limitation and not "fixed".
+
+**Hypotheses carried into stages 4-5.** H1 missingness features help · H2 zero-spell features help
+only via interactions (expected no) · H3 level is the strongest feature family · H4 change/trend-break
+features add signal beyond level · H5 sequence models prefer global (level-preserving) scaling over
+per-customer scaling · H6 sequence models need a monthly-scale receptive field.
+
+---
+
+## D8 · Skewness treatment
+
+**Evidence.** Pooled raw skewness ≈ 2,400; after log1p, 0.20; median per-customer log1p skewness 0.01.
+
+**Decision.** log1p(kWh) is the base scale for every model input. Tree models are unaffected; for
+linear models and neural networks, the scaling choice (global vs per-customer, spike capping) is an
+experiment in stages 3-5 rather than an assumption.
