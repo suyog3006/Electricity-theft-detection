@@ -15,7 +15,7 @@ compared with about 43 for random inspection (7.5×)** and 271 for the best trad
 | **Final model** | Equal-weight average of LightGBM on 89 engineered features and three seeds of a tuned 1-D CNN on the raw daily sequence |
 | **Decision rule** | Inspect if the score is at least 0.209 (about 7.7% of customers). High priority from 0.697 (top 2%). Both were set on training data before the test |
 | **Test, at the rule** | 413 flagged · precision 0.72 · recall 0.55 · F1 0.62 · high-priority precision 0.94 |
-| **App** | `streamlit run app/streamlit_app.py`. Public deployment: *not yet deployed* (see [Deployment](#deployment)) |
+| **Live app** | **[electricity-theft-detection-j7a5yxpjefzpaslhrwtqjg.streamlit.app](https://electricity-theft-detection-j7a5yxpjefzpaslhrwtqjg.streamlit.app)** (Streamlit Community Cloud). Locally: `streamlit run app/streamlit_app.py` |
 | **Decision log** | [DECISIONS.md](DECISIONS.md): every choice, with its question, evidence, alternatives and result |
 
 ---
@@ -483,7 +483,9 @@ preprocessing or prediction logic of its own. It offers:
 **Streamlit Community Cloud.** Create a new app from this repository, with branch `main`, main file
 `app/streamlit_app.py` and Python 3.11. The platform installs `app/requirements.txt`, which pulls the
 CPU-only PyTorch build. The model files (7 MB) and the demo sample (1.5 MB) are in the repository.
-*Deployed link: not yet deployed.*
+**Live app: [electricity-theft-detection-j7a5yxpjefzpaslhrwtqjg.streamlit.app](https://electricity-theft-detection-j7a5yxpjefzpaslhrwtqjg.streamlit.app)**, deployed from `main` with Python 3.11. It
+redeploys automatically on every push. On the free tier the app sleeps after a period without visitors, and
+the first visit afterwards takes about a minute to wake it.
 
 The bundled demo file `app/demo/customers.parquet` holds 300 customers from the public SGCC dataset,
 drawn from the test set after the final evaluation. It is the only customer data in the repository.
